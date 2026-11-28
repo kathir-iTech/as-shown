@@ -32,6 +32,7 @@ const entrySchema = z
       "unknown",
       "success",
       "failed",
+      "cancelled-before-admission",
     ]),
     createdAt: z.number(),
     response: tokenResponseSchema.optional(),
@@ -174,7 +175,30 @@ end
 redis.call('SET', KEYS[1], cjson.encode(next), 'KEEPTTL')
 return 1
 `;
+// A missing request is not safely retriable until a late upload is fenced out.
+// This operation never changes the unit allowance or an existing reservation.
+export const RECOVER_SCRIPT = `
+local old = redis.call('GET', KEYS[1])
+if old then return old end
+if tonumber(redis.call('GET', KEYS[2]) or '0') >= 20 or tonumber(redis.call('GET', KEYS[3]) or '0') >= 40 then return 'RECOVERY_RATE_LIMIT' end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', 86400)
+redis.call('INCR', KEYS[2]); redis.call('EXPIRE', KEYS[2], 7200)
+redis.call('INCR', KEYS[3]); redis.call('EXPIRE', KEYS[3], 7200)
+return ARGV[1]
+`;
+const notSubmitted = () => ({
+  state: "not-submitted" as const,
+  code: "UPLOAD_NOT_RECEIVED",
+  message:
+    "No active task receipt was found for this upload. This request is now closed so a delayed upload cannot start a new task. This check did not send your photos or use generation units. Review your photos and approve a fresh attempt when ready.",
+});
 export function priorRun(entry: LedgerEntry): RunResponse {
+  if (entry.state === "cancelled-before-admission")
+    throw new LedgerError(
+      "UPLOAD_NOT_RECEIVED",
+      "This interrupted upload is closed. Review the photos before approving a new attempt.",
+      409,
+    );
   if (
     ["running", "success", "failed"].includes(entry.state) &&
     entry.response &&
@@ -254,6 +278,14 @@ export async function reserveRun(
     );
   if (result[0] === "existing") {
     const existing = entrySchema.parse(JSON.parse(result[1]));
+    // The tombstone intentionally has no image fingerprint. It fences out even
+    // a delayed original request before any provider calls or quota reservation.
+    if (existing.state === "cancelled-before-admission")
+      throw new LedgerError(
+        "UPLOAD_NOT_RECEIVED",
+        "This interrupted upload is closed. Review the photos before approving a new attempt.",
+        409,
+      );
     if (existing.fingerprint !== entry.fingerprint)
       throw new LedgerError(
         "INTENT_CONFLICT",
@@ -300,13 +332,41 @@ export async function finishRun(
 export async function recoverRun(
   sid: string,
   intent: string,
-): Promise<RunResponse> {
-  const result = await redisCommand(["GET", runKey(sid, intent)]);
+  request?: Request,
+): Promise<RunResponse | ReturnType<typeof notSubmitted>> {
+  const tombstone: LedgerEntry = {
+    fingerprint: opaque("cancel-before-admission:" + sid + ":" + intent),
+    state: "cancelled-before-admission",
+    createdAt: Date.now(),
+  };
+  const hour = Math.floor(Date.now() / 3_600_000);
+  const network =
+    process.env.VERCEL === "1"
+      ? request?.headers.get("x-vercel-forwarded-for") ||
+        request?.headers.get("x-forwarded-for")
+      : undefined;
+  const result = await redisCommand([
+    "EVAL",
+    RECOVER_SCRIPT,
+    3,
+    runKey(sid, intent),
+    `asshown:v4:recovery-session:${hour}:${opaque(sid)}`,
+    `asshown:v4:recovery-network:${hour}:${opaque(network?.slice(0, 256) || sid)}`,
+    JSON.stringify(tombstone),
+  ]);
+  if (result === "RECOVERY_RATE_LIMIT")
+    throw new LedgerError(
+      "RECOVERY_RATE_LIMIT",
+      "Too many interrupted-upload checks were started. Existing known tasks can still be recovered; wait before closing another upload.",
+      429,
+    );
   if (typeof result !== "string")
     throw new LedgerError(
       "RECOVERY_NOT_FOUND",
       "No reservation was found for this request. Do not assume the provider cancelled it; check the previous message.",
       404,
     );
-  return priorRun(entrySchema.parse(JSON.parse(result)));
+  const entry = entrySchema.parse(JSON.parse(result));
+  if (entry.state === "cancelled-before-admission") return notSubmitted();
+  return priorRun(entry);
 }

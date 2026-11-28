@@ -132,6 +132,113 @@ test("a database outage is not presented as a photo or category problem (control
   ).not.toBeChecked();
 });
 
+test("an interrupted upload checks its intent and safely releases the form only after a server fence (controlled responses)", async ({
+  page,
+}) => {
+  let submissions = 0,
+    recoveries = 0;
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ready: true } }),
+  );
+  await page.route("**/api/preview", (route) => {
+    submissions++;
+    return route.abort("connectionreset");
+  });
+  await page.route("**/api/preview/recover", (route) => {
+    recoveries++;
+    return route.fulfill({
+      status: 409,
+      json: {
+        state: "not-submitted",
+        code: "UPLOAD_NOT_RECEIVED",
+        message:
+          "No active task receipt was found. This request is now closed; review the photos before a new approval.",
+      },
+    });
+  });
+  await upload(page, "Interrupted upload regression");
+  await page
+    .getByLabel("Your try-on photo", { exact: true })
+    .setInputFiles("public/samples/shopper.jpg");
+  const consent = page.getByRole("checkbox", {
+    name: /I’m an adult and have permission/,
+  });
+  await consent.check();
+  await page
+    .getByRole("button", {
+      name: "Send approved images & preview",
+      exact: true,
+    })
+    .click();
+  await expect(page.locator('.task-notice[role="alert"]')).toContainText(
+    "Upload closed safely.",
+  );
+  await expect(consent).not.toBeChecked();
+  await expect(consent).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Choose your photo", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("button", {
+      name: "Send approved images & preview",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", {
+      name: "Recover submitted request",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  expect(submissions).toBe(1);
+  expect(recoveries).toBe(1);
+});
+
+test("a dropped receipt recovers the same running task without transmitting photos again (controlled responses)", async ({
+  page,
+}) => {
+  let submissions = 0;
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ready: true } }),
+  );
+  await page.route("**/api/preview", (route) => {
+    submissions++;
+    return route.abort("connectionreset");
+  });
+  await page.route("**/api/preview/recover", (route) =>
+    route.fulfill({
+      json: {
+        state: "running",
+        token: "controlled-known-task",
+        createdAt: new Date().toISOString(),
+      },
+    }),
+  );
+  await page.route("**/api/preview/status", (route) =>
+    route.fulfill({ json: { state: "running" } }),
+  );
+  await upload(page, "Dropped receipt regression");
+  await page
+    .getByLabel("Your try-on photo", { exact: true })
+    .setInputFiles("public/samples/shopper.jpg");
+  await page
+    .getByRole("checkbox", { name: /I’m an adult and have permission/ })
+    .check();
+  await page
+    .getByRole("button", {
+      name: "Send approved images & preview",
+      exact: true,
+    })
+    .click();
+  await expect(page.locator(".task-notice")).toContainText(
+    "Recovered the existing task.",
+  );
+  expect(submissions).toBe(1);
+  await expect(
+    page.getByRole("button", { name: "Choose your photo", exact: true }),
+  ).toBeDisabled();
+});
+
 test("uploads cannot race hydration and the first typed title survives", async ({
   page,
 }) => {

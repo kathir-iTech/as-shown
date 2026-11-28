@@ -627,8 +627,10 @@ export async function createPreview(request: Request): Promise<Response> {
   let submitted = false;
   try {
     await authorizeBudget();
-    const sourceId = await upload(sourceBytes, "shopper");
-    const referenceId = await upload(referenceBytes, "garment");
+    const [sourceId, referenceId] = await Promise.all([
+      upload(sourceBytes, "shopper"),
+      upload(referenceBytes, "garment"),
+    ]);
     submitted = true;
     const p = await api(TASK, "POST", {
       src_file_id: sourceId,
@@ -707,10 +709,13 @@ export async function previewRecovery(request: Request): Promise<Response> {
     .object({ intent: intentSchema })
     .strict()
     .parse(await readJson(request, 300));
-  return json({
-    ...(await recoverRun(owner.sid, input.intent)),
-    recovered: true,
-  });
+  const recovery = await recoverRun(owner.sid, input.intent, request);
+  // Older clients assume every HTTP-200 recovery includes a live task token.
+  // Keep their missing-receipt handling safe until the page is refreshed.
+  return json(
+    { ...recovery, recovered: true },
+    recovery.state === "not-submitted" ? 409 : 200,
+  );
 }
 export async function runClaims(request: Request): Promise<Claims> {
   sameOrigin(request);

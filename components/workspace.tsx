@@ -38,6 +38,7 @@ import {
   prepareReference,
 } from "@/domain/browser";
 import { savePackage, saveHtml } from "@/domain/archive-client";
+import { PreviewUploadError, uploadPreview } from "@/domain/preview-upload";
 import { ComparisonStage } from "./comparison-stage";
 import { SellerPublisher } from "./seller-publisher";
 import { Photo } from "./photo";
@@ -299,6 +300,7 @@ export function Workspace({
     setErrorCode("");
     setMessage("Sending your two approved photos…");
     let sent = false;
+    let submittedIntent: Pending | undefined;
     try {
       await verifyBundle(bundle);
       const sourceDigest = await sha256(shopper);
@@ -310,6 +312,7 @@ export function Workspace({
         shopperDigest: sourceDigest,
         createdAt: new Date().toISOString(),
       };
+      submittedIntent = intent;
       const session = await fetch("/api/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -348,13 +351,14 @@ export function Workspace({
         "reference." + (reference.mime === "image/png" ? "png" : "jpg"),
       );
       sent = true;
-      const response = await fetch("/api/preview", {
-        method: "POST",
-        headers: { "Idempotency-Key": intent.intent! },
-        body: form,
-        signal: AbortSignal.timeout(100000),
+      const response = await uploadPreview(form, intent.intent!, (progress) => {
+        setMessage(
+          progress.phase === "waiting"
+            ? "Photos uploaded. Waiting for the server’s task receipt…"
+            : `Uploading your approved photos${progress.percent === undefined ? "…" : ` · ${progress.percent}%`}`,
+        );
       });
-      const result = await response.json();
+      const result = response.result;
       if (!response.ok) {
         setErrorCode(result.code || "PREVIEW_NOT_CREATED");
         if (result.code === "SUBMISSION_UNKNOWN") {
@@ -380,6 +384,29 @@ export function Workspace({
         "YouCam is creating your look. You can keep inspecting the piece.",
       );
     } catch (e) {
+      if (sent && submittedIntent) {
+        setStage("unknown");
+        setErrorCode(
+          e instanceof PreviewUploadError
+            ? e.code
+            : "PREVIEW_RESPONSE_INTERRUPTED",
+        );
+        setMessage(
+          "The connection was interrupted. Checking the saved request; no second generation is being sent…",
+        );
+        try {
+          await recoverRequest(submittedIntent);
+        } catch {
+          setMessage(
+            "The submission outcome is unknown. Check this request again; inspection and saving remain available.",
+          );
+          await putLocal(pendingKey, {
+            ...submittedIntent,
+            stage: "unknown",
+          }).catch(() => {});
+        }
+        return;
+      }
       if (!sent) {
         setPending(undefined);
         await putLocal(pendingKey, undefined).catch(() => {});
@@ -422,33 +449,49 @@ export function Workspace({
       setSaving(false);
     }
   }
+  async function recoverRequest(candidate: Pending) {
+    if (!candidate.intent)
+      throw new Error("No request identifier is available.");
+    const response = await fetch("/api/preview/recover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intent: candidate.intent }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await response.json();
+    if (data.state === "not-submitted") {
+      await putLocal(pendingKey, undefined);
+      setPending(undefined);
+      setStage("error");
+      setConsent(false);
+      setErrorCode(data.code || "UPLOAD_NOT_RECEIVED");
+      setMessage(data.message);
+      return;
+    }
+    if (!response.ok)
+      throw new Error(
+        data.message || "The submitted request could not be recovered.",
+      );
+    if (data.state !== "running" || typeof data.token !== "string")
+      throw new Error("The existing task could not be confirmed.");
+    const next: Pending = {
+      ...candidate,
+      token: data.token,
+      stage: "running",
+      createdAt: data.createdAt,
+    };
+    await putLocal(pendingKey, next);
+    setPending(next);
+    setStage("running");
+    setMessage(
+      "Recovered the existing task. No new generation or units requested.",
+    );
+  }
   async function recover() {
     if (!pending?.intent || lock.current) return;
     lock.current = true;
     try {
-      const response = await fetch("/api/preview/recover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ intent: pending.intent }),
-        signal: AbortSignal.timeout(30000),
-      });
-      const data = await response.json();
-      if (!response.ok)
-        throw new Error(
-          data.message || "The submitted request could not be recovered.",
-        );
-      const next: Pending = {
-        ...pending,
-        token: data.token,
-        stage: "running",
-        createdAt: data.createdAt,
-      };
-      await putLocal(pendingKey, next);
-      setPending(next);
-      setStage("running");
-      setMessage(
-        "Recovered the existing task. No new generation or units requested.",
-      );
+      await recoverRequest(pending);
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -482,7 +525,13 @@ export function Workspace({
       }
       role={stage === "error" ? "alert" : "status"}
     >
-      {stage === "error" && <strong>No new preview was created.</strong>}
+      {stage === "error" && (
+        <strong>
+          {errorCode === "UPLOAD_NOT_RECEIVED"
+            ? "Upload closed safely."
+            : "No new preview was created."}
+        </strong>
+      )}
       <p>{message}</p>
       {errorCode && (
         <details>

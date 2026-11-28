@@ -144,7 +144,7 @@ it("persists an outcome with compare-and-set rather than overwriting a different
   ).rejects.toThrow("could not be saved");
   expect(spy).toHaveBeenCalledTimes(1);
 });
-it("recovery only reads a session-bound request", async () => {
+it("recovery returns an existing session-bound request without changing it", async () => {
   const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
     Response.json({
       result: JSON.stringify({
@@ -156,7 +156,68 @@ it("recovery only reads a session-bound request", async () => {
     }),
   );
   expect(await recoverRun(sid, intent)).toEqual(response);
-  expect(JSON.parse(String(spy.mock.calls[0][1]?.body))[0]).toBe("GET");
+  const command = JSON.parse(String(spy.mock.calls[0][1]?.body));
+  expect(command[0]).toBe("EVAL");
+  expect(command[2]).toBe(3);
+  expect(command[3]).toMatch(/^asshown:v3:run:/);
+  expect(JSON.stringify(command)).not.toContain("units-reserved");
+});
+it("missing-request recovery installs a no-generation fence, with no unit reservation", async () => {
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (_url, init) => {
+      const c = JSON.parse(String(init?.body));
+      return Response.json({ result: c.at(-1) });
+    });
+  expect(await recoverRun(sid, intent)).toMatchObject({
+    state: "not-submitted",
+    code: "UPLOAD_NOT_RECEIVED",
+  });
+  const c = JSON.parse(String(spy.mock.calls[0][1]?.body));
+  expect(JSON.parse(c.at(-1))).toMatchObject({
+    state: "cancelled-before-admission",
+  });
+  expect(JSON.stringify(c)).not.toContain("units-reserved");
+});
+it("a late original upload cannot reserve units after its missing-request fence", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      result: [
+        "existing",
+        JSON.stringify({
+          state: "cancelled-before-admission",
+          fingerprint: "a".repeat(64),
+          createdAt: Date.now(),
+        }),
+      ],
+    }),
+  );
+  await expect(
+    reserveRun(request(), sid, intent, "late-photos"),
+  ).rejects.toMatchObject({ code: "UPLOAD_NOT_RECEIVED" });
+});
+it("rate limiting a missing-request check never releases the form as not submitted", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ result: "RECOVERY_RATE_LIMIT" }),
+  );
+  await expect(recoverRun(sid, intent)).rejects.toMatchObject({
+    code: "RECOVERY_RATE_LIMIT",
+    status: 429,
+  });
+});
+it("recovery of an existing unknown reservation never claims it was not submitted", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({
+      result: JSON.stringify({
+        state: "unknown",
+        fingerprint: "a".repeat(64),
+        createdAt: Date.now(),
+      }),
+    }),
+  );
+  await expect(recoverRun(sid, intent)).rejects.toMatchObject({
+    code: "SUBMISSION_UNKNOWN",
+  });
 });
 it("an invalid request ID or excessive lifetime cap never reaches Redis", async () => {
   const spy = vi.spyOn(globalThis, "fetch");

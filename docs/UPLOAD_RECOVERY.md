@@ -1,0 +1,34 @@
+# Interrupted photo uploads
+
+Repair dated 29 November 2026 (India time).
+
+## What failed
+
+The reported item remained at “submission outcome is unknown” after a long wait. Request logs showed its session request succeeded but contained no corresponding preview request. The repaired database contained no new reservation. This supports an interrupted upload before admission; it does not establish the user's network failure cause or a YouCam image rejection.
+
+## Changed behavior
+
+- The single photo transmission reports real upload progress. Twenty seconds without upload progress interrupts that transmission; the existing 100-second receipt deadline remains in place.
+- A connection failure or unreadable receipt triggers one non-generating recovery check for the same intent. It never automatically resends the photographs or creates a replacement task.
+- Recovery returns an existing known task. Existing reserved or uncertain requests remain protected and cannot be silently replaced.
+- When there is no active receipt, one atomic Redis operation closes that intent before releasing the form. A delayed original request then fails admission before reserving units or contacting YouCam. A fresh attempt requires fresh approval.
+- New missing-receipt checks have session and network limits. Existing entries remain recoverable when those limits are reached. Recovery does not decrement or reset the lifetime allowance.
+- The two independent provider file uploads run concurrently after budget authorization. Route logs contain only stage, HTTP status and elapsed time, not photographs or task tokens.
+
+An expired historical receipt is not proof that a provider never charged for an old request. Closing a missing intent neither refunds past use nor cancels a known provider task.
+
+## Reopen an item already stuck on the old version
+
+1. Keep the item and its device data. Refresh the page to load the repair.
+2. Select **Recover submitted request** once.
+3. If a known task is found, the app checks that same task. If the interrupted upload is closed, review the two photos and approve a fresh attempt when ready.
+
+If recovery itself cannot reach the service, the outcome remains unknown. The app preserves the request rather than assuming it is safe to create another task.
+
+## Verification boundaries
+
+Transport and receipt cases are covered with controlled failures in unit and browser tests. A separate live-database check exercised the actual Lua with isolated, expiring probe keys: missing-intent closure, delayed admission rejection, unchanged uncertain reservations and rate-limit behavior. It made zero generation requests and left the production allowance unchanged at 102 units reserved at that check.
+
+Check the [Quality workflow](https://github.com/kathir-iTech/as-shown/actions/workflows/quality.yml) for the exact revision's full suite. Controlled browser responses are not evidence of a new provider generation. The [28 November provider check](REPAIR_2026_11_28.md) remains separate, dated evidence.
+
+This repair does not restore hosted seller publication, which remains paused under the conservative free-storage allowance. Local editing and exports are unaffected.

@@ -72,6 +72,8 @@ npm audit --omit=dev
 
 Ordinary tests use controlled provider responses, not API units. Real provider evidence is recorded separately. [Current usability release](docs/USABILITY_RELEASE.md) · [Earlier fitting-room evidence](docs/FITTING_ROOM.md)
 
+Latest service fixes: [database and photo controls](docs/REPAIR_2026_11_28.md) · [interrupted upload recovery](docs/UPLOAD_RECOVERY.md).
+
 The 24 October release passed **77 unit/integration tests and 27 browser cases**, with all 27 also run against the public site. A separate real synthetic task completed and its actual result was verified, exported, saved by opt-in and reopened. These are scoped checks, not a bug-free or production certification. [Dated proof and CI links](docs/USABILITY_RELEASE.md)
 
 ## Know the limits
