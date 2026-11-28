@@ -25,6 +25,8 @@ beforeEach(() => {
   vi.stubEnv("ASSHOWN_TOKEN_SECRET", "test-only-signing-secret-".repeat(3));
   vi.stubEnv("ASSHOWN_LIFETIME_UNIT_CAP", "800");
   vi.stubEnv("VERCEL", "");
+  vi.stubEnv("ASSHOWN_REPAIR_KV_REST_API_URL", "");
+  vi.stubEnv("ASSHOWN_REPAIR_KV_REST_API_TOKEN", "");
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -42,6 +44,28 @@ it("reserves through one atomic script and stores no raw session, images or IP",
   expect(JSON.stringify(command)).not.toContain("input-fingerprint");
   expect(lease.entry.state).toBe("reserved");
 });
+it("uses the repaired resource as a credential pair, without stale endpoint fallback", async () => {
+  vi.stubEnv(
+    "ASSHOWN_REPAIR_KV_REST_API_URL",
+    "https://repaired-test.upstash.io",
+  );
+  vi.stubEnv("ASSHOWN_REPAIR_KV_REST_API_TOKEN", "test-only-repaired-token");
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ result: "PONG" }));
+  expect(await redisCommand(["PING"])).toBe("PONG");
+  expect(String(spy.mock.calls[0][0])).toBe("https://repaired-test.upstash.io");
+  expect(spy.mock.calls[0][1]?.headers).toMatchObject({
+    Authorization: "Bearer test-only-repaired-token",
+  });
+  spy.mockClear();
+  vi.stubEnv("ASSHOWN_REPAIR_KV_REST_API_TOKEN", "");
+  await expect(redisCommand(["PING"])).rejects.toMatchObject({
+    code: "LEDGER_UNAVAILABLE",
+  });
+  expect(spy).not.toHaveBeenCalled();
+});
+
 it("fails closed on Redis unavailability and redacts upstream details", async () => {
   vi.spyOn(globalThis, "fetch").mockRejectedValue(
     new Error("private-upstream-token"),

@@ -42,10 +42,22 @@ export type LedgerEntry = z.infer<typeof entrySchema>;
 export const intentSchema = z.string().uuid();
 
 export function ledgerConfigured() {
-  return !!(
-    (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL) &&
-    (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN)
-  );
+  const config = ledgerConnection();
+  return !!(config.url && config.token);
+}
+function ledgerConnection() {
+  // Select a complete credential pair. Do not mix an old endpoint with a new token.
+  // The repair namespace is explicit because the previous resource was uninstalled.
+  if (process.env.ASSHOWN_REPAIR_KV_REST_API_URL)
+    return {
+      url: process.env.ASSHOWN_REPAIR_KV_REST_API_URL,
+      token: process.env.ASSHOWN_REPAIR_KV_REST_API_TOKEN,
+    };
+  return {
+    url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
+    token:
+      process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN,
+  };
 }
 function opaque(value: string) {
   const secret = process.env.ASSHOWN_TOKEN_SECRET;
@@ -72,11 +84,9 @@ export async function redisCommand(
   command: (string | number)[],
 ): Promise<unknown> {
   try {
-    const url = new URL(
-      process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || "",
-    );
-    const token =
-      process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+    const connection = ledgerConnection();
+    const url = new URL(connection.url || "");
+    const token = connection.token;
     if (
       url.protocol !== "https:" ||
       !/^[a-z0-9-]+\.upstash\.io$/.test(url.hostname) ||
@@ -124,7 +134,7 @@ export async function redisCommand(
     // Never expose Redis URLs, bearer tokens, stored task tokens, or upstream bodies.
     throw new LedgerError(
       "LEDGER_UNAVAILABLE",
-      "Preview protection could not be reached. No new generation is admitted; your local record still works.",
+      "The preview service is temporarily unavailable because its request database could not be reached. No new generation is started while this service is unavailable. Changing your photos will not fix this service error; your local record still works.",
     );
   }
 }

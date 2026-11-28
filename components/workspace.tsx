@@ -120,6 +120,11 @@ export function Workspace({
   const active = stage === "uploading" || stage === "running";
   const unresolved = active || stage === "unknown" || stage === "paused";
   const quick = item.declaration === "not-supplied";
+  function chooseShopper() {
+    if (unresolved || preparing) return;
+    setConsentOpen(true);
+    shopperInput.current?.click();
+  }
   useEffect(() => {
     let cancelled = false;
     const version = ++lookVersion.current;
@@ -485,27 +490,23 @@ export function Workspace({
           <code>{errorCode}</code>
         </details>
       )}
-      {stage === "error" && !unresolved && (
-        <div className="task-actions">
-          <button
-            className="text-button"
-            onClick={() => {
-              setConsentOpen(true);
-              requestAnimationFrame(() => shopperInput.current?.click());
-            }}
-          >
-            Change my photo <Upload size={15} />
-          </button>
-          {quick && (
-            <button
-              className="text-button"
-              onClick={() => setQuickEditing(true)}
-            >
-              Check piece & category <ArrowRight size={15} />
+      {stage === "error" &&
+        !unresolved &&
+        errorCode !== "LEDGER_UNAVAILABLE" && (
+          <div className="task-actions">
+            <button className="text-button" onClick={chooseShopper}>
+              Change my photo <Upload size={15} />
             </button>
-          )}
-        </div>
-      )}
+            {quick && (
+              <button
+                className="text-button"
+                onClick={() => setQuickEditing(true)}
+              >
+                Check piece & category <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        )}
       {stage === "unknown" && pending?.intent && (
         <button className="button secondary" onClick={() => void recover()}>
           <RefreshCw size={15} />
@@ -525,6 +526,18 @@ export function Workspace({
   );
   return (
     <section className={"workspace " + styles.root}>
+      <input
+        ref={shopperInput}
+        aria-label="Your try-on photo"
+        type="file"
+        accept="image/jpeg,image/png"
+        hidden
+        disabled={unresolved || preparing}
+        onChange={(e) => {
+          if (e.target.files?.[0]) void selectShopper(e.target.files[0]);
+          e.target.value = "";
+        }}
+      />
       <div className="item-heading">
         <div>
           <span className="eyebrow">
@@ -621,7 +634,7 @@ export function Workspace({
             bundle={bundle}
             activeFlaw={focused}
             onInspect={setFocused}
-            onPreview={() => setConsentOpen(true)}
+            onPreview={chooseShopper}
             shopper={shopper}
             processing={active}
             stage={stage}
@@ -657,10 +670,7 @@ export function Workspace({
           {!consentOpen && (
             <button
               className="button primary wide"
-              onClick={() => {
-                setConsentOpen(true);
-                setMessage("");
-              }}
+              onClick={chooseShopper}
               disabled={active}
             >
               Preview on me <ArrowRight size={18} />
@@ -682,21 +692,15 @@ export function Workspace({
               {taskNotice}
               <p>{CATEGORY_GUIDANCE[item.category]}</p>
               <div className="shopper-picker">
-                <label className="button secondary">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={unresolved || preparing}
+                  onClick={chooseShopper}
+                >
                   <Upload size={16} />
                   {preparing ? "Preparing locally…" : "Choose your photo"}
-                  <input
-                    ref={shopperInput}
-                    type="file"
-                    accept="image/jpeg,image/png"
-                    disabled={unresolved || preparing}
-                    onChange={(e) => {
-                      if (e.target.files?.[0])
-                        void selectShopper(e.target.files[0]);
-                      e.target.value = "";
-                    }}
-                  />
-                </label>
+                </button>
                 <button
                   className="text-button"
                   aria-label="Use synthetic sample instead"

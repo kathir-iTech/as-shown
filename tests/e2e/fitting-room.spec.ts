@@ -44,6 +44,92 @@ async function stored(page: Page, key: string) {
   );
 }
 
+test("both photo buttons open the real chooser, including after closing the preview form", async ({
+  page,
+}) => {
+  let submissions = 0;
+  await page.route("**/api/preview", (route) => {
+    submissions++;
+    return route.abort();
+  });
+  await upload(page, "Photo picker regression");
+  let choosing = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Add your photo", exact: false })
+    .click();
+  await (await choosing).setFiles("public/samples/shopper.jpg");
+  await expect(
+    page.getByRole("checkbox", { name: /I’m an adult and have permission/ }),
+  ).toBeEnabled();
+  await page
+    .getByRole("checkbox", { name: /I’m an adult and have permission/ })
+    .check();
+  choosing = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Choose your photo", exact: true })
+    .click();
+  await (await choosing).setFiles("public/samples/shopper.jpg");
+  await expect(
+    page.getByRole("checkbox", { name: /I’m an adult and have permission/ }),
+  ).not.toBeChecked();
+  await page
+    .getByRole("button", { name: "Close preview form", exact: true })
+    .click();
+  choosing = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Preview on me", exact: false })
+    .click();
+  await (await choosing).setFiles("public/samples/shopper.jpg");
+  await expect(
+    page.getByRole("heading", { name: "Make it yours.", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /I’m an adult and have permission/ }),
+  ).toBeEnabled();
+  expect(submissions).toBe(0);
+});
+
+test("a database outage is not presented as a photo or category problem (controlled response)", async ({
+  page,
+}) => {
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ready: true } }),
+  );
+  await page.route("**/api/preview", (route) =>
+    route.fulfill({
+      status: 503,
+      json: {
+        code: "LEDGER_UNAVAILABLE",
+        message:
+          "The preview service is temporarily unavailable because its request database could not be reached. Changing your photos will not fix this service error.",
+      },
+    }),
+  );
+  await upload(page, "Service failure regression");
+  await page
+    .getByLabel("Your try-on photo", { exact: true })
+    .setInputFiles("public/samples/shopper.jpg");
+  await page
+    .getByRole("checkbox", { name: /I’m an adult and have permission/ })
+    .check();
+  await page
+    .getByRole("button", {
+      name: "Send approved images & preview",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("request database");
+  await expect(
+    page.getByRole("button", { name: "Change my photo", exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Check piece & category", exact: false }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("checkbox", { name: /I’m an adult and have permission/ }),
+  ).not.toBeChecked();
+});
+
 test("uploads cannot race hydration and the first typed title survives", async ({
   page,
 }) => {
@@ -261,7 +347,7 @@ test("Quick Try binds consent/category, keeps the actual controlled result only 
     .fill("controlled private buyer question");
   await page.getByRole("tab", { name: "Try on", exact: true }).click();
   await page
-    .locator(".shopper-picker input[type=file]")
+    .getByLabel("Your try-on photo", { exact: true })
     .setInputFiles("public/samples/shopper.jpg");
   await expect(
     page.getByRole("button", { name: "Send approved images & preview" }),
