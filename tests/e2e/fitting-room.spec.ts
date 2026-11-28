@@ -118,7 +118,9 @@ test("a database outage is not presented as a photo or category problem (control
       exact: true,
     })
     .click();
-  await expect(page.getByRole("alert")).toContainText("request database");
+  await expect(page.locator('.task-notice[role="alert"]')).toContainText(
+    "request database",
+  );
   await expect(
     page.getByRole("button", { name: "Change my photo", exact: false }),
   ).toHaveCount(0);
