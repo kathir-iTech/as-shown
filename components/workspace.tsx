@@ -502,6 +502,50 @@ export function Workspace({
       lock.current = false;
     }
   }
+  async function archiveOldAttempt() {
+    if (
+      lock.current ||
+      !pending ||
+      !["unknown", "paused"].includes(stage) ||
+      Date.now() - Date.parse(pending.createdAt) < 2 * 60 * 60 * 1000
+    )
+      return;
+    if (
+      !window.confirm(
+        "Archive this old attempt on this device? Its provider outcome may remain unconfirmed. This does not cancel it or refund units. A new preview requires fresh approval and may use two more free units.",
+      )
+    )
+      return;
+    lock.current = true;
+    try {
+      // Preserve the previous intent and its accounting history. This is a local
+      // acknowledgement, not a claim that a provider task was cancelled.
+      await putLocal(
+        pendingKey + ":archived:" + (pending.intent || pending.createdAt),
+        { ...pending, archivedAt: new Date().toISOString() },
+      );
+      const legacy = await getLocal<Pending>("pending");
+      if (
+        legacy?.itemDigest === pending.itemDigest &&
+        legacy.intent === pending.intent
+      )
+        await putLocal("pending", undefined);
+      await putLocal(pendingKey, undefined);
+      setPending(undefined);
+      setConsent(false);
+      setErrorCode("");
+      setStage("idle");
+      setMessage(
+        "Earlier attempt archived on this device. Its outcome may remain unconfirmed. Review your photos and approve a fresh preview only if you want another attempt.",
+      );
+    } catch {
+      setMessage(
+        "The old attempt could not be archived. Your record is unchanged.",
+      );
+    } finally {
+      lock.current = false;
+    }
+  }
   function decide(id: string, value: Decision) {
     onChange({
       ...bundle,
@@ -571,6 +615,24 @@ export function Workspace({
           Check the same task
         </button>
       )}
+      {["unknown", "paused"].includes(stage) &&
+        pending &&
+        Date.now() - Date.parse(pending.createdAt) >= 2 * 60 * 60 * 1000 && (
+          <details>
+            <summary>Older attempt options</summary>
+            <p>
+              This saved attempt is over two hours old. Its recovery session may
+              have expired. Archiving it locally preserves its history; it does
+              not cancel a provider task or refund units.
+            </p>
+            <button
+              className="button secondary"
+              onClick={() => void archiveOldAttempt()}
+            >
+              Archive old attempt
+            </button>
+          </details>
+        )}
     </div>
   );
   return (

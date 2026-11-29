@@ -194,6 +194,163 @@ test("an interrupted upload checks its intent and safely releases the form only 
   expect(recoveries).toBe(1);
 });
 
+test("an old attempt with an expired session can be explicitly archived without losing the piece or sending another preview", async ({
+  page,
+}) => {
+  let submissions = 0;
+  await page.route("**/api/session", (route) =>
+    route.fulfill({ json: { ready: true } }),
+  );
+  await page.route("**/api/preview", (route) => {
+    submissions++;
+    return route.fulfill({
+      status: 502,
+      json: {
+        code: "SUBMISSION_UNKNOWN",
+        message: "Controlled unknown outcome.",
+      },
+    });
+  });
+  await page.route("**/api/preview/recover", (route) =>
+    route.fulfill({
+      status: 401,
+      json: {
+        code: "SESSION_REQUIRED",
+        message: "Start a preview session first.",
+      },
+    }),
+  );
+  await upload(page, "Old attempt regression");
+  await page
+    .getByLabel("Your try-on photo", { exact: true })
+    .setInputFiles("public/samples/shopper.jpg");
+  await page
+    .getByRole("checkbox", { name: /I’m an adult and have permission/ })
+    .check();
+  await page
+    .getByRole("button", {
+      name: "Send approved images & preview",
+      exact: true,
+    })
+    .click();
+  await expect(
+    page.getByRole("button", {
+      name: "Recover submitted request",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Archive old attempt", exact: true }),
+  ).toHaveCount(0);
+  const pendingKey = await page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const request = indexedDB.open("asshown-local-v1", 1);
+        request.onsuccess = () => {
+          const db = request.result,
+            tx = db.transaction("records", "readwrite"),
+            store = tx.objectStore("records"),
+            cursor = store.openCursor();
+          let key = "";
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (!row) return;
+            if (String(row.key).startsWith("pending:")) {
+              key = String(row.key);
+              row.update({
+                ...row.value,
+                createdAt: new Date(
+                  Date.now() - 3 * 60 * 60 * 1000,
+                ).toISOString(),
+              });
+            }
+            row.continue();
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve(key);
+          };
+          tx.onerror = () => {
+            db.close();
+            reject(new Error("Old attempt fixture failed"));
+          };
+        };
+        request.onerror = () => reject(new Error("Storage failed"));
+      }),
+  );
+  expect(pendingKey).toMatch(/^pending:/);
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Recover submitted request", exact: true })
+    .click();
+  await expect(page.locator(".task-notice")).toContainText(
+    "Start a preview session first.",
+  );
+  await page.getByText("Older attempt options", { exact: true }).click();
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await page
+    .getByRole("button", { name: "Archive old attempt", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Choose your photo", exact: true }),
+  ).toBeDisabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .getByRole("button", { name: "Archive old attempt", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Choose your photo", exact: true }),
+  ).toBeEnabled();
+  await expect(
+    page.getByRole("heading", { name: "Old attempt regression", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: /I’m an adult and have permission/ }),
+  ).not.toBeChecked();
+  await expect(
+    page.getByRole("button", {
+      name: "Recover submitted request",
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  expect(await stored(page, pendingKey)).toBeUndefined();
+  const keys = await page.evaluate(
+    () =>
+      new Promise<IDBValidKey[]>((resolve, reject) => {
+        const request = indexedDB.open("asshown-local-v1", 1);
+        request.onsuccess = () => {
+          const db = request.result,
+            read = db
+              .transaction("records")
+              .objectStore("records")
+              .getAllKeys();
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result);
+          };
+          read.onerror = () => {
+            db.close();
+            reject(new Error("Storage failed"));
+          };
+        };
+        request.onerror = () => reject(new Error("Storage failed"));
+      }),
+  );
+  const archived = keys.find((key) =>
+    String(key).startsWith(pendingKey + ":archived:"),
+  );
+  expect(archived).toBeTruthy();
+  expect(await stored(page, String(archived))).toMatchObject({
+    stage: "unknown",
+    archivedAt: expect.any(String),
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Choose your photo", exact: true }),
+  ).toBeEnabled();
+  expect(submissions).toBe(1);
+});
+
 test("a dropped receipt recovers the same running task without transmitting photos again (controlled responses)", async ({
   page,
 }) => {

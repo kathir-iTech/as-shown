@@ -23,6 +23,8 @@ An expired historical receipt is not proof that a provider never charged for an 
 2. Select **Recover submitted request** once.
 3. If a known task is found, the app checks that same task. If the interrupted upload is closed, review the two photos and approve a fresh attempt when ready.
 
+For an attempt saved over two hours ago, **Older attempt options → Archive old attempt** is available. Confirming archives its intent on this device and unlocks the form while preserving the item. It does not cancel a provider task, claim its outcome, refund units or alter the server's allowance. A fresh preview requires selecting/reviewing the photos and explicit approval, and may use two additional free units. Declining the confirmation leaves the pending attempt in place. Archiving is never automatic.
+
 If recovery itself cannot reach the service, the outcome remains unknown. The app preserves the request rather than assuming it is safe to create another task.
 
 ## Verification boundaries
@@ -40,3 +42,5 @@ Runtime revision `f6685953e2746ff223739fdd848da2166371606f` was staged, checked 
 Public checks on 29 November used the canonical address at 1440px and the legacy address at 390px. Each deliberately interrupted the browser's photo POST, then used the **real** recovery endpoint and Redis. Both released the form only after closing the intent, required fresh approval, and rejected the same delayed upload with HTTP 409 `UPLOAD_NOT_RECEIVED`. These checks created zero provider tasks and raised no browser page errors.
 
 A separate actual provider check at 03:39 UTC used only the bundled synthetic adult and upper-body garment. It sent one photo POST, received its task receipt in 7.8 seconds and displayed the completed YouCam image in 25.3 seconds. Real upload-progress states were observed. The actual HTML export reopened offline with three decoded images and zero remote requests; browser page errors were zero. This verifies that synthetic path, not the suitability of every user photograph or a guaranteed response time.
+
+The promotional balance was 950 before and 948 after that single task; additional paid spend was zero. The allowance remains conservative: 104 units reserved, including retained historical holds. Post-release error logs contained the two intentionally rejected delayed uploads (`UPLOAD_NOT_RECEIVED`); no unexpected error or fatal entry was returned for the observed 30-minute window.
