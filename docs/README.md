@@ -5,7 +5,8 @@ Start with [the main README](../README.md) for the product, or [the judge walkth
 | Topic                              | Current entry point                                                                               |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Run and configure                  | [Local setup and free-tier boundaries](LOCAL_SETUP.md)                                            |
-| Current verified runtime           | [Focused usability release](USABILITY_RELEASE.md)                                                 |
+| Current service repair             | [Interrupted upload recovery](UPLOAD_RECOVERY.md), [database and photo controls](REPAIR_2026_11_28.md) |
+| Earlier usability release          | [Focused usability release](USABILITY_RELEASE.md)                                                 |
 | System and privacy boundaries      | [Architecture](ARCHITECTURE.md), [public privacy page](https://as-shown.vercel.app/privacy)       |
 | Original and third-party material  | [Asset ledger](ASSET_LEDGER.md), [notices](THIRD_PARTY_NOTICES.md), [media composition](MEDIA.md) |
 | Dependency review                  | [Security dependency notes](DEPENDENCY_SECURITY.md)                                               |

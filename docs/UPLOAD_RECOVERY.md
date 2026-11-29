@@ -32,3 +32,11 @@ Transport and receipt cases are covered with controlled failures in unit and bro
 Check the [Quality workflow](https://github.com/kathir-iTech/as-shown/actions/workflows/quality.yml) for the exact revision's full suite. Controlled browser responses are not evidence of a new provider generation. The [28 November provider check](REPAIR_2026_11_28.md) remains separate, dated evidence.
 
 This repair does not restore hosted seller publication, which remains paused under the conservative free-storage allowance. Local editing and exports are unaffected.
+
+## Verified release
+
+Runtime revision `f6685953e2746ff223739fdd848da2166371606f` was staged, checked and promoted as `dpl_JDSdgjEPNqcg4yWyJL8xUgE9yEjf`. [Quality CI](https://github.com/kathir-iTech/as-shown/actions/runs/46179351561) passed **85 unit/integration tests and all 31 browser cases**, plus lint, types, formatting, production build and the production dependency audit. The local browser run could not start its development server within its configured timeout; the full browser result above comes from hosted CI.
+
+Public checks on 29 November used the canonical address at 1440px and the legacy address at 390px. Each deliberately interrupted the browser's photo POST, then used the **real** recovery endpoint and Redis. Both released the form only after closing the intent, required fresh approval, and rejected the same delayed upload with HTTP 409 `UPLOAD_NOT_RECEIVED`. These checks created zero provider tasks and raised no browser page errors.
+
+A separate actual provider check at 03:39 UTC used only the bundled synthetic adult and upper-body garment. It sent one photo POST, received its task receipt in 7.8 seconds and displayed the completed YouCam image in 25.3 seconds. Real upload-progress states were observed. The actual HTML export reopened offline with three decoded images and zero remote requests; browser page errors were zero. This verifies that synthetic path, not the suitability of every user photograph or a guaranteed response time.
